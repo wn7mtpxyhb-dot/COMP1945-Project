@@ -75,6 +75,40 @@ def test_write_manifest_creates_jsonl_rows(tmp_path):
     )
 
 
+def test_write_manifest_skips_rows_that_already_exist(tmp_path):
+    audio_path = tmp_path / "audio" / "video.wav"
+    caption_path = tmp_path / "captions" / "video.zh-Hant.vtt"
+    audio_path.parent.mkdir()
+    caption_path.parent.mkdir()
+    audio_path.write_bytes(b"fake wav")
+    caption_path.write_text("WEBVTT", encoding="utf-8")
+    manifest_path = tmp_path / "manifest.jsonl"
+    segments = [CaptionSegment(start=0.0, end=2.0, text="你好，早晨。")]
+
+    first_rows = write_manifest(
+        manifest_path=manifest_path,
+        video_id="video",
+        source_url="https://youtu.be/video",
+        title="香港生活訪問",
+        audio_path=audio_path,
+        caption_path=caption_path,
+        segments=segments,
+    )
+    second_rows = write_manifest(
+        manifest_path=manifest_path,
+        video_id="video",
+        source_url="https://youtu.be/video",
+        title="香港生活訪問",
+        audio_path=audio_path,
+        caption_path=caption_path,
+        segments=segments,
+    )
+
+    assert first_rows == 1
+    assert second_rows == 0
+    assert len(manifest_path.read_text(encoding="utf-8").splitlines()) == 1
+
+
 def test_download_subtitles_keeps_successful_language_when_later_language_fails(tmp_path, monkeypatch):
     calls = []
 

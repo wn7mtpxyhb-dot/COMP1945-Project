@@ -114,13 +114,27 @@ def write_manifest(
     caption_path: Path | str,
     segments: Sequence[CaptionSegment],
 ) -> int:
-    """Append caption segments as STT-ready JSONL manifest rows."""
+    """Append caption segments as STT-ready JSONL manifest rows.
+
+    The manifest is idempotent: re-running the downloader for the same video skips
+    rows that are already present instead of duplicating training examples.
+    """
     manifest = Path(manifest_path)
     manifest.parent.mkdir(parents=True, exist_ok=True)
 
     audio = Path(audio_path)
     caption = Path(caption_path)
     output_dir = Path(os.path.commonpath([manifest.parent, audio.parent, caption.parent]))
+
+    existing_rows = set()
+    if manifest.exists():
+        for line in manifest.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                existing_rows.add(json.dumps(json.loads(line), ensure_ascii=False, sort_keys=True))
+            except json.JSONDecodeError:
+                continue
 
     rows = 0
     with manifest.open("a", encoding="utf-8") as handle:
@@ -139,7 +153,11 @@ def write_manifest(
                 "title": title,
                 "video_id": video_id,
             }
-            handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+            row_json = json.dumps(row, ensure_ascii=False, sort_keys=True)
+            if row_json in existing_rows:
+                continue
+            handle.write(row_json + "\n")
+            existing_rows.add(row_json)
             rows += 1
     return rows
 
