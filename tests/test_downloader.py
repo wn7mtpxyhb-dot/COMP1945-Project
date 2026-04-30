@@ -1,9 +1,12 @@
+import subprocess
 from pathlib import Path
 
 from comp1945_youtube_dataset.downloader import (
     CaptionSegment,
+    download_subtitles,
     load_urls,
     parse_vtt,
+    resolve_command,
     write_manifest,
 )
 
@@ -70,3 +73,35 @@ def test_write_manifest_creates_jsonl_rows(tmp_path):
         '"source_url": "https://youtu.be/video", "start": 0.0, '
         '"text": "你好，早晨。", "title": "香港生活訪問", "video_id": "video"}\n'
     )
+
+
+def test_download_subtitles_keeps_successful_language_when_later_language_fails(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run_command(command):
+        calls.append(command)
+        lang = command[command.index("--sub-langs") + 1]
+        if lang == "yue":
+            (tmp_path / "zZYLGE4rBQ8.yue.vtt").write_text("WEBVTT", encoding="utf-8")
+        if lang == "zh-Hant":
+            raise subprocess.CalledProcessError(returncode=1, cmd=command)
+
+    monkeypatch.setattr("comp1945_youtube_dataset.downloader.run_command", fake_run_command)
+
+    caption_file = download_subtitles(
+        url="https://www.youtube.com/watch?v=zZYLGE4rBQ8",
+        caption_dir=tmp_path,
+        video_id="zZYLGE4rBQ8",
+        subtitle_langs=["yue", "zh-Hant", "en"],
+        allow_auto_captions=True,
+    )
+
+    assert caption_file == tmp_path / "zZYLGE4rBQ8.yue.vtt"
+    assert [command[command.index("--sub-langs") + 1] for command in calls] == ["yue"]
+
+
+def test_resolve_command_falls_back_to_installed_python_module(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: None)
+
+    assert resolve_command("yt-dlp")[:2] == [__import__("sys").executable, "-m"]
+    assert resolve_command("yt-dlp")[2] == "yt_dlp"

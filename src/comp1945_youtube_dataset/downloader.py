@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence
@@ -142,11 +144,22 @@ def write_manifest(
     return rows
 
 
+def resolve_command(name: str) -> List[str]:
+    """Return a command prefix for a CLI tool, with Python-module fallback."""
+    executable = shutil.which(name)
+    if executable is not None:
+        return [executable]
+    module_name = name.replace("-", "_")
+    if importlib.util.find_spec(module_name) is not None:
+        return [sys.executable, "-m", module_name]
+    raise RuntimeError(
+        f"Required tool '{name}' was not found on PATH or as an installed Python module. "
+        f"Install it before running downloads."
+    )
+
+
 def require_tool(name: str) -> None:
-    if shutil.which(name) is None:
-        raise RuntimeError(
-            f"Required tool '{name}' was not found on PATH. Install it before running downloads."
-        )
+    resolve_command(name)
 
 
 def run_command(command: Sequence[str]) -> None:
@@ -155,9 +168,50 @@ def run_command(command: Sequence[str]) -> None:
     subprocess.run(command, check=True)
 
 
+def download_subtitles(
+    url: str,
+    caption_dir: Path,
+    video_id: str,
+    subtitle_langs: Sequence[str] = DEFAULT_SUBTITLE_LANGS,
+    allow_auto_captions: bool = True,
+) -> Optional[Path]:
+    """Download subtitles one language at a time and return the first usable VTT.
+
+    yt-dlp exits non-zero if any requested subtitle language fails. Downloading
+    languages one-by-one prevents one throttled language, for example zh-Hant
+    HTTP 429, from discarding an already downloaded Cantonese yue subtitle.
+    """
+    caption_template = str(caption_dir / "%(id)s.%(ext)s")
+    for lang in subtitle_langs:
+        subtitle_command = [
+            *resolve_command("yt-dlp"),
+            "--skip-download",
+            "--write-subs",
+            "--sub-langs",
+            lang,
+            "--sub-format",
+            "vtt",
+            "-o",
+            caption_template,
+            url,
+        ]
+        if allow_auto_captions:
+            subtitle_command.insert(3, "--write-auto-subs")
+        try:
+            run_command(subtitle_command)
+        except subprocess.CalledProcessError as exc:
+            print(f"Subtitle download failed for language {lang}: {exc}")
+            continue
+
+        caption_file = find_caption_file(caption_dir, video_id)
+        if caption_file is not None:
+            return caption_file
+    return find_caption_file(caption_dir, video_id)
+
+
 def extract_metadata(url: str) -> dict:
     """Read YouTube metadata using yt-dlp without downloading media."""
-    command = ["yt-dlp", "--dump-json", "--skip-download", url]
+    command = [*resolve_command("yt-dlp"), "--dump-json", "--skip-download", url]
     completed = subprocess.run(command, check=True, capture_output=True, text=True)
     return json.loads(completed.stdout)
 
@@ -191,31 +245,21 @@ def download_one(
         json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    lang_arg = ",".join(subtitle_langs)
     # Download audio directly into the processed directory because yt-dlp's
     # extract-audio postprocessor replaces the downloaded media with WAV.
     audio_template = str(processed_audio_dir / "%(id)s.%(ext)s")
-    caption_template = str(caption_dir / "%(id)s.%(ext)s")
 
-    subtitle_command = [
-        "yt-dlp",
-        "--skip-download",
-        "--write-subs",
-        "--sub-langs",
-        lang_arg,
-        "--sub-format",
-        "vtt",
-        "-o",
-        caption_template,
-        url,
-    ]
-    if allow_auto_captions:
-        subtitle_command.insert(3, "--write-auto-subs")
-    run_command(subtitle_command)
+    caption_file = download_subtitles(
+        url=url,
+        caption_dir=caption_dir,
+        video_id=video_id,
+        subtitle_langs=subtitle_langs,
+        allow_auto_captions=allow_auto_captions,
+    )
 
     wav_path = processed_audio_dir / f"{video_id}.wav"
     audio_command = [
-        "yt-dlp",
+        *resolve_command("yt-dlp"),
         "-f",
         "bestaudio/best",
         "-o",
@@ -235,7 +279,7 @@ def download_one(
     if produced_wavs:
         produced_wavs[0].replace(wav_path)
 
-    caption_file = find_caption_file(caption_dir, video_id)
+    caption_file = caption_file or find_caption_file(caption_dir, video_id)
     if caption_file is None:
         print(f"No caption file found for {video_id}; skipping manifest rows.")
         return 0
