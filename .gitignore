@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*$py.class
+
+.venv/
+.env
+.pytest_cache/
+*.egg-info/
+
+# Generated dataset artifacts; keep data out of Git.
+data/raw/audio/
+data/raw/captions/
+data/raw/metadata/
+data/processed/audio/
+data/processed/manifests/

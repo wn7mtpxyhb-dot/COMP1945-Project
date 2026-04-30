@@ -1,0 +1,6 @@
+# Example URL list for the Cantonese YouTube dataset downloader.
+# Put one YouTube video URL per line. Blank lines and comments are ignored.
+# Use only videos you own, have permission to use, or are suitably licensed.
+
+# https://www.youtube.com/watch?v=VIDEO_ID
+# https://youtu.be/ANOTHER_ID

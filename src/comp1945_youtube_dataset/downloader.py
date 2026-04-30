@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, List, Optional, Sequence
+
+DEFAULT_SUBTITLE_LANGS = ["yue", "zh-HK", "zh-Hant", "zh-TW", "zh", "en"]
+
+
+@dataclass(frozen=True)
+class CaptionSegment:
+    start: float
+    end: float
+    text: str
+
+
+def load_urls(path: Path | str) -> List[str]:
+    """Load YouTube URLs from a file, ignoring blank lines and comments."""
+    url_path = Path(path)
+    urls: List[str] = []
+    for raw_line in url_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        urls.append(line)
+    return urls
+
+
+def parse_timestamp(value: str) -> float:
+    """Parse a WebVTT timestamp into seconds."""
+    parts = value.strip().split(":")
+    if len(parts) == 3:
+        hours = int(parts[0])
+        minutes = int(parts[1])
+        seconds = float(parts[2])
+    elif len(parts) == 2:
+        hours = 0
+        minutes = int(parts[0])
+        seconds = float(parts[1])
+    else:
+        raise ValueError(f"Invalid timestamp: {value}")
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def clean_caption_text(text: str) -> str:
+    """Remove common VTT/HTML caption markup while keeping Cantonese text."""
+    text = re.sub(r"<\/?v(?:\s+[^>]*)?>", "", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = text.replace("&nbsp;", " ")
+    text = text.replace("&amp;", "&")
+    text = text.replace("&lt;", "<")
+    text = text.replace("&gt;", ">")
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+def parse_vtt(content: str) -> List[CaptionSegment]:
+    """Parse WebVTT captions into timestamped segments."""
+    segments: List[CaptionSegment] = []
+    lines = content.replace("\ufeff", "").splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if "-->" not in line:
+            i += 1
+            continue
+
+        timing = line
+        start_raw, end_part = timing.split("-->", 1)
+        end_raw = end_part.strip().split()[0]
+        start = parse_timestamp(start_raw.strip())
+        end = parse_timestamp(end_raw.strip())
+
+        i += 1
+        text_lines: List[str] = []
+        while i < len(lines) and lines[i].strip():
+            text_lines.append(lines[i].strip())
+            i += 1
+
+        text = clean_caption_text(" ".join(text_lines))
+        if text:
+            segments.append(CaptionSegment(start=start, end=end, text=text))
+        i += 1
+    return segments
+
+
+def find_caption_file(caption_dir: Path, video_id: str) -> Optional[Path]:
+    """Find the first downloaded VTT caption file for a video."""
+    candidates = sorted(caption_dir.glob(f"{video_id}*.vtt"))
+    return candidates[0] if candidates else None
+
+
+def relative_to_output(path: Path, output_dir: Path) -> str:
+    try:
+        return path.relative_to(output_dir).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def write_manifest(
+    manifest_path: Path | str,
+    video_id: str,
+    source_url: str,
+    title: str,
+    audio_path: Path | str,
+    caption_path: Path | str,
+    segments: Sequence[CaptionSegment],
+) -> int:
+    """Append caption segments as STT-ready JSONL manifest rows."""
+    manifest = Path(manifest_path)
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+
+    audio = Path(audio_path)
+    caption = Path(caption_path)
+    output_dir = Path(os.path.commonpath([manifest.parent, audio.parent, caption.parent]))
+
+    rows = 0
+    with manifest.open("a", encoding="utf-8") as handle:
+        for segment in segments:
+            duration = round(segment.end - segment.start, 3)
+            if duration <= 0:
+                continue
+            row = {
+                "audio_filepath": relative_to_output(audio, output_dir),
+                "caption_filepath": relative_to_output(caption, output_dir),
+                "duration": duration,
+                "end": round(segment.end, 3),
+                "source_url": source_url,
+                "start": round(segment.start, 3),
+                "text": segment.text,
+                "title": title,
+                "video_id": video_id,
+            }
+            handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+            rows += 1
+    return rows
+
+
+def require_tool(name: str) -> None:
+    if shutil.which(name) is None:
+        raise RuntimeError(
+            f"Required tool '{name}' was not found on PATH. Install it before running downloads."
+        )
+
+
+def run_command(command: Sequence[str]) -> None:
+    printable = " ".join(str(part) for part in command)
+    print(f"$ {printable}")
+    subprocess.run(command, check=True)
+
+
+def extract_metadata(url: str) -> dict:
+    """Read YouTube metadata using yt-dlp without downloading media."""
+    command = ["yt-dlp", "--dump-json", "--skip-download", url]
+    completed = subprocess.run(command, check=True, capture_output=True, text=True)
+    return json.loads(completed.stdout)
+
+
+def download_one(
+    url: str,
+    output_dir: Path,
+    subtitle_langs: Sequence[str] = DEFAULT_SUBTITLE_LANGS,
+    allow_auto_captions: bool = True,
+) -> int:
+    """Download one video's audio/captions and append rows to manifest."""
+    require_tool("yt-dlp")
+    require_tool("ffmpeg")
+
+    output_dir = Path(output_dir)
+    raw_audio_dir = output_dir / "raw" / "audio"
+    caption_dir = output_dir / "raw" / "captions"
+    metadata_dir = output_dir / "raw" / "metadata"
+    processed_audio_dir = output_dir / "processed" / "audio"
+    manifest_path = output_dir / "processed" / "manifests" / "manifest.jsonl"
+
+    for directory in [raw_audio_dir, caption_dir, metadata_dir, processed_audio_dir, manifest_path.parent]:
+        directory.mkdir(parents=True, exist_ok=True)
+
+    metadata = extract_metadata(url)
+    video_id = metadata.get("id") or "unknown_video"
+    title = metadata.get("title") or ""
+    source_url = metadata.get("webpage_url") or url
+
+    (metadata_dir / f"{video_id}.json").write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    lang_arg = ",".join(subtitle_langs)
+    # Download audio directly into the processed directory because yt-dlp's
+    # extract-audio postprocessor replaces the downloaded media with WAV.
+    audio_template = str(processed_audio_dir / "%(id)s.%(ext)s")
+    caption_template = str(caption_dir / "%(id)s.%(ext)s")
+
+    subtitle_command = [
+        "yt-dlp",
+        "--skip-download",
+        "--write-subs",
+        "--sub-langs",
+        lang_arg,
+        "--sub-format",
+        "vtt",
+        "-o",
+        caption_template,
+        url,
+    ]
+    if allow_auto_captions:
+        subtitle_command.insert(3, "--write-auto-subs")
+    run_command(subtitle_command)
+
+    wav_path = processed_audio_dir / f"{video_id}.wav"
+    audio_command = [
+        "yt-dlp",
+        "-f",
+        "bestaudio/best",
+        "-o",
+        audio_template,
+        "--extract-audio",
+        "--audio-format",
+        "wav",
+        "--postprocessor-args",
+        "ffmpeg:-ac 1 -ar 16000",
+        url,
+    ]
+    # Use ffmpeg postprocessor to create a WAV. yt-dlp names it under processed_audio_dir.
+    run_command(audio_command)
+
+    # yt-dlp may produce the file directly in processed_audio_dir using the id.
+    produced_wavs = sorted(processed_audio_dir.glob(f"{video_id}*.wav"))
+    if produced_wavs:
+        produced_wavs[0].replace(wav_path)
+
+    caption_file = find_caption_file(caption_dir, video_id)
+    if caption_file is None:
+        print(f"No caption file found for {video_id}; skipping manifest rows.")
+        return 0
+    if not wav_path.exists():
+        print(f"Warning: expected WAV not found at {wav_path}. Manifest will still reference it.")
+
+    segments = parse_vtt(caption_file.read_text(encoding="utf-8"))
+    rows = write_manifest(
+        manifest_path=manifest_path,
+        video_id=video_id,
+        source_url=source_url,
+        title=title,
+        audio_path=wav_path,
+        caption_path=caption_file,
+        segments=segments,
+    )
+    print(f"Wrote {rows} manifest rows for {video_id}")
+    return rows
+
+
+def download_many(
+    urls: Iterable[str],
+    output_dir: Path,
+    subtitle_langs: Sequence[str] = DEFAULT_SUBTITLE_LANGS,
+    allow_auto_captions: bool = True,
+) -> int:
+    total_rows = 0
+    for url in urls:
+        try:
+            total_rows += download_one(
+                url=url,
+                output_dir=output_dir,
+                subtitle_langs=subtitle_langs,
+                allow_auto_captions=allow_auto_captions,
+            )
+        except subprocess.CalledProcessError as exc:
+            print(f"Download failed for {url}: {exc}")
+        except RuntimeError as exc:
+            print(f"Setup error for {url}: {exc}")
+            raise
+    return total_rows
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Download Cantonese YouTube audio + captions for STT dataset preparation."
+    )
+    parser.add_argument("url_file", type=Path, help="Text file containing one YouTube URL per line.")
+    parser.add_argument("--output-dir", type=Path, default=Path("data"), help="Dataset output directory.")
+    parser.add_argument(
+        "--subtitle-langs",
+        default=",".join(DEFAULT_SUBTITLE_LANGS),
+        help="Comma-separated subtitle language preference list.",
+    )
+    parser.add_argument(
+        "--manual-subs-only",
+        action="store_true",
+        help="Do not use YouTube automatic captions as fallback.",
+    )
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    urls = load_urls(args.url_file)
+    if not urls:
+        parser.error(f"No URLs found in {args.url_file}")
+
+    langs = [lang.strip() for lang in args.subtitle_langs.split(",") if lang.strip()]
+    total = download_many(
+        urls=urls,
+        output_dir=args.output_dir,
+        subtitle_langs=langs,
+        allow_auto_captions=not args.manual_subs_only,
+    )
+    print(f"Done. Total manifest rows: {total}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
