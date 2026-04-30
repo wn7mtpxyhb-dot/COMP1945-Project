@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Sequence
 
 DEFAULT_SUBTITLE_LANGS = ["yue", "zh-HK", "zh-Hant", "zh-TW", "zh", "en"]
+DEFAULT_MIN_SEGMENT_DURATION_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -113,11 +114,14 @@ def write_manifest(
     audio_path: Path | str,
     caption_path: Path | str,
     segments: Sequence[CaptionSegment],
+    min_segment_duration: float = DEFAULT_MIN_SEGMENT_DURATION_SECONDS,
 ) -> int:
     """Append caption segments as STT-ready JSONL manifest rows.
 
     The manifest is idempotent: re-running the downloader for the same video skips
     rows that are already present instead of duplicating training examples.
+    Extremely short rolling-caption fragments are skipped because they are not
+    useful STT training rows.
     """
     manifest = Path(manifest_path)
     manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -127,20 +131,32 @@ def write_manifest(
     output_dir = Path(os.path.commonpath([manifest.parent, audio.parent, caption.parent]))
 
     existing_rows = set()
+    existing_row_jsons: List[str] = []
     if manifest.exists():
         for line in manifest.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             try:
-                existing_rows.add(json.dumps(json.loads(line), ensure_ascii=False, sort_keys=True))
+                existing_row = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if float(existing_row.get("duration", 0)) < min_segment_duration:
+                continue
+            row_json = json.dumps(existing_row, ensure_ascii=False, sort_keys=True)
+            if row_json in existing_rows:
+                continue
+            existing_rows.add(row_json)
+            existing_row_jsons.append(row_json)
+        manifest.write_text(
+            "".join(f"{row_json}\n" for row_json in existing_row_jsons),
+            encoding="utf-8",
+        )
 
     rows = 0
     with manifest.open("a", encoding="utf-8") as handle:
         for segment in segments:
             duration = round(segment.end - segment.start, 3)
-            if duration <= 0:
+            if duration < min_segment_duration:
                 continue
             row = {
                 "audio_filepath": relative_to_output(audio, output_dir),

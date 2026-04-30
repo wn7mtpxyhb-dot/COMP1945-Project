@@ -109,6 +109,70 @@ def test_write_manifest_skips_rows_that_already_exist(tmp_path):
     assert len(manifest_path.read_text(encoding="utf-8").splitlines()) == 1
 
 
+def test_write_manifest_skips_tiny_caption_fragments_by_default(tmp_path):
+    audio_path = tmp_path / "audio" / "video.wav"
+    caption_path = tmp_path / "captions" / "video.yue.vtt"
+    audio_path.parent.mkdir()
+    caption_path.parent.mkdir()
+    audio_path.write_bytes(b"fake wav")
+    caption_path.write_text("WEBVTT", encoding="utf-8")
+    manifest_path = tmp_path / "manifest.jsonl"
+
+    rows = write_manifest(
+        manifest_path=manifest_path,
+        video_id="video",
+        source_url="https://youtu.be/video",
+        title="香港生活訪問",
+        audio_path=audio_path,
+        caption_path=caption_path,
+        segments=[
+            CaptionSegment(start=5.91, end=5.92, text="太短 fragment"),
+            CaptionSegment(start=5.92, end=10.95, text="呢個係正常長度字幕"),
+        ],
+    )
+
+    lines = manifest_path.read_text(encoding="utf-8").splitlines()
+    assert rows == 1
+    assert len(lines) == 1
+    assert "太短 fragment" not in lines[0]
+    assert "呢個係正常長度字幕" in lines[0]
+
+
+def test_write_manifest_cleans_tiny_fragments_from_existing_manifest(tmp_path):
+    audio_path = tmp_path / "audio" / "video.wav"
+    caption_path = tmp_path / "captions" / "video.yue.vtt"
+    audio_path.parent.mkdir()
+    caption_path.parent.mkdir()
+    audio_path.write_bytes(b"fake wav")
+    caption_path.write_text("WEBVTT", encoding="utf-8")
+    manifest_path = tmp_path / "manifest.jsonl"
+    manifest_path.write_text(
+        '{"audio_filepath": "audio/video.wav", "caption_filepath": "captions/video.yue.vtt", '
+        '"duration": 0.01, "end": 5.92, "source_url": "https://youtu.be/video", '
+        '"start": 5.91, "text": "太短 fragment", "title": "香港生活訪問", "video_id": "video"}\n'
+        '{"audio_filepath": "audio/video.wav", "caption_filepath": "captions/video.yue.vtt", '
+        '"duration": 5.03, "end": 10.95, "source_url": "https://youtu.be/video", '
+        '"start": 5.92, "text": "呢個係正常長度字幕", "title": "香港生活訪問", "video_id": "video"}\n',
+        encoding="utf-8",
+    )
+
+    rows = write_manifest(
+        manifest_path=manifest_path,
+        video_id="video",
+        source_url="https://youtu.be/video",
+        title="香港生活訪問",
+        audio_path=audio_path,
+        caption_path=caption_path,
+        segments=[],
+    )
+
+    lines = manifest_path.read_text(encoding="utf-8").splitlines()
+    assert rows == 0
+    assert len(lines) == 1
+    assert "太短 fragment" not in lines[0]
+    assert "呢個係正常長度字幕" in lines[0]
+
+
 def test_download_subtitles_keeps_successful_language_when_later_language_fails(tmp_path, monkeypatch):
     calls = []
 
