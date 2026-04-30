@@ -51,7 +51,7 @@ Processing:
 
 1. Use `yt-dlp` to fetch metadata.
 2. Download best audio only.
-3. Download manual subtitles first, with automatic subtitles as fallback.
+3. Download manual subtitles first; use automatic subtitles only if explicitly enabled.
 4. Convert audio to STT-friendly WAV: 16 kHz, mono PCM.
 5. Parse VTT captions into time-aligned segments.
 6. Write one JSONL manifest row per caption segment.

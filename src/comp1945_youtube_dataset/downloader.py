@@ -173,13 +173,14 @@ def download_subtitles(
     caption_dir: Path,
     video_id: str,
     subtitle_langs: Sequence[str] = DEFAULT_SUBTITLE_LANGS,
-    allow_auto_captions: bool = True,
+    allow_auto_captions: bool = False,
 ) -> Optional[Path]:
-    """Download subtitles one language at a time and return the first usable VTT.
+    """Download YouTuber-uploaded CC subtitles and return the first usable VTT.
 
-    yt-dlp exits non-zero if any requested subtitle language fails. Downloading
-    languages one-by-one prevents one throttled language, for example zh-Hant
-    HTTP 429, from discarding an already downloaded Cantonese yue subtitle.
+    By default this intentionally uses only manually uploaded YouTube CC captions
+    via yt-dlp's --write-subs. Auto-generated captions can be lower quality for
+    Cantonese STT labels, so callers must explicitly opt in with
+    allow_auto_captions=True.
     """
     caption_template = str(caption_dir / "%(id)s.%(ext)s")
     for lang in subtitle_langs:
@@ -220,7 +221,7 @@ def download_one(
     url: str,
     output_dir: Path,
     subtitle_langs: Sequence[str] = DEFAULT_SUBTITLE_LANGS,
-    allow_auto_captions: bool = True,
+    allow_auto_captions: bool = False,
 ) -> int:
     """Download one video's audio/captions and append rows to manifest."""
     require_tool("yt-dlp")
@@ -304,7 +305,7 @@ def download_many(
     urls: Iterable[str],
     output_dir: Path,
     subtitle_langs: Sequence[str] = DEFAULT_SUBTITLE_LANGS,
-    allow_auto_captions: bool = True,
+    allow_auto_captions: bool = False,
 ) -> int:
     total_rows = 0
     for url in urls:
@@ -335,9 +336,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated subtitle language preference list.",
     )
     parser.add_argument(
+        "--allow-auto-captions",
+        action="store_true",
+        help="Allow YouTube automatic captions as a fallback. By default only YouTuber-uploaded CC captions are used.",
+    )
+    parser.add_argument(
         "--manual-subs-only",
         action="store_true",
-        help="Do not use YouTube automatic captions as fallback.",
+        help="Deprecated compatibility flag; manual YouTuber-uploaded CC captions are already the default.",
     )
     return parser
 
@@ -354,7 +360,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         urls=urls,
         output_dir=args.output_dir,
         subtitle_langs=langs,
-        allow_auto_captions=not args.manual_subs_only,
+        allow_auto_captions=args.allow_auto_captions and not args.manual_subs_only,
     )
     print(f"Done. Total manifest rows: {total}")
     return 0

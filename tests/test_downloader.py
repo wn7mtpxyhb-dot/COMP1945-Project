@@ -105,3 +105,44 @@ def test_resolve_command_falls_back_to_installed_python_module(monkeypatch):
 
     assert resolve_command("yt-dlp")[:2] == [__import__("sys").executable, "-m"]
     assert resolve_command("yt-dlp")[2] == "yt_dlp"
+
+
+def test_download_subtitles_uses_youtuber_uploaded_cc_by_default(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run_command(command):
+        calls.append(command)
+        (tmp_path / "zZYLGE4rBQ8.yue.vtt").write_text("WEBVTT", encoding="utf-8")
+
+    monkeypatch.setattr("comp1945_youtube_dataset.downloader.run_command", fake_run_command)
+
+    caption_file = download_subtitles(
+        url="https://www.youtube.com/watch?v=zZYLGE4rBQ8",
+        caption_dir=tmp_path,
+        video_id="zZYLGE4rBQ8",
+        subtitle_langs=["yue"],
+    )
+
+    assert caption_file == tmp_path / "zZYLGE4rBQ8.yue.vtt"
+    assert "--write-subs" in calls[0]
+    assert "--write-auto-subs" not in calls[0]
+
+
+def test_download_subtitles_can_opt_into_auto_captions(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run_command(command):
+        calls.append(command)
+        (tmp_path / "zZYLGE4rBQ8.yue.vtt").write_text("WEBVTT", encoding="utf-8")
+
+    monkeypatch.setattr("comp1945_youtube_dataset.downloader.run_command", fake_run_command)
+
+    download_subtitles(
+        url="https://www.youtube.com/watch?v=zZYLGE4rBQ8",
+        caption_dir=tmp_path,
+        video_id="zZYLGE4rBQ8",
+        subtitle_langs=["yue"],
+        allow_auto_captions=True,
+    )
+
+    assert "--write-auto-subs" in calls[0]

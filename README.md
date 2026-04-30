@@ -19,7 +19,7 @@ Caption quality and legal permission matter more than raw hours.
 Given a text file of YouTube URLs, it can:
 
 1. Download best available audio using `yt-dlp`.
-2. Download Cantonese / Traditional Chinese captions where available.
+2. Download YouTuber-uploaded CC captions where available.
 3. Convert audio to 16 kHz mono WAV using ffmpeg.
 4. Parse VTT captions into timestamped text segments.
 5. Write a JSONL manifest for STT training / review.
@@ -86,7 +86,7 @@ Or use the package module:
 python -m comp1945_youtube_dataset.downloader sample_urls.txt --output-dir data
 ```
 
-Default subtitle language preference:
+Default subtitle language preference for manually uploaded YouTube CC captions:
 
 ```text
 yue, zh-HK, zh-Hant, zh-TW, zh, en
@@ -97,6 +97,14 @@ You can override it:
 ```bash
 python scripts/download_cantonese_youtube.py sample_urls.txt \
   --subtitle-langs yue,zh-HK,zh-Hant,zh
+```
+
+By default, the downloader uses only YouTuber-uploaded CC captions via `yt-dlp --write-subs`. This is better for STT labels than YouTube auto captions. If a video has no uploaded CC and you only want a rough weak label, explicitly opt into automatic captions:
+
+```bash
+python scripts/download_cantonese_youtube.py sample_urls.txt \
+  --output-dir data \
+  --allow-auto-captions
 ```
 
 ## Output manifest
