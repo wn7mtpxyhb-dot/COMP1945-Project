@@ -218,12 +218,15 @@ def download_subtitles(
     """
     caption_template = str(caption_dir / "%(id)s.%(ext)s")
     for lang in subtitle_langs:
+        # Use wildcard matching (e.g. yue.*) to catch regional variants like yue-HK
+        # while still iterating to prevent one failed/throttled lang from stopping others.
+        lang_pattern = f"{lang}.*" if not lang.endswith(".*") else lang
         subtitle_command = [
             *resolve_command("yt-dlp"),
             "--skip-download",
             "--write-subs",
             "--sub-langs",
-            lang,
+            lang_pattern,
             "--sub-format",
             "vtt",
             "-o",

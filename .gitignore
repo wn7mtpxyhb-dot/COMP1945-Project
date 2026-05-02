@@ -1,15 +1,47 @@
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
-
-.venv/
-.env
-.pytest_cache/
+*.so
+.Python
+env/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
 *.egg-info/
+.installed.cfg
+*.egg
 
-# Generated dataset artifacts; keep data out of Git.
-data/raw/audio/
-data/raw/captions/
-data/raw/metadata/
-data/processed/audio/
-data/processed/manifests/
+# Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Project Specific - Generated Data
+# We keep the data folder structure empty or just ignore everything inside it.
+data/
+
+# OS / IDEs
+.DS_Store
+.vscode/
+.idea/
+
+# Local configuration
+.env
+
+# Temporary or test artifacts in root
+test_yue-HK.yue-HK.vtt
