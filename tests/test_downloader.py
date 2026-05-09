@@ -4,10 +4,13 @@ from pathlib import Path
 from comp1945_youtube_dataset.downloader import (
     CaptionSegment,
     download_subtitles,
+    expand_sources,
+    is_collection_source,
     load_urls,
     parse_vtt,
     resolve_command,
     write_manifest,
+    write_review_urls,
 )
 
 
@@ -179,9 +182,9 @@ def test_download_subtitles_keeps_successful_language_when_later_language_fails(
     def fake_run_command(command):
         calls.append(command)
         lang = command[command.index("--sub-langs") + 1]
-        if lang == "yue":
+        if lang.startswith("yue"):
             (tmp_path / "zZYLGE4rBQ8.yue.vtt").write_text("WEBVTT", encoding="utf-8")
-        if lang == "zh-Hant":
+        if lang.startswith("zh-Hant"):
             raise subprocess.CalledProcessError(returncode=1, cmd=command)
 
     monkeypatch.setattr("comp1945_youtube_dataset.downloader.run_command", fake_run_command)
@@ -195,7 +198,7 @@ def test_download_subtitles_keeps_successful_language_when_later_language_fails(
     )
 
     assert caption_file == tmp_path / "zZYLGE4rBQ8.yue.vtt"
-    assert [command[command.index("--sub-langs") + 1] for command in calls] == ["yue"]
+    assert [command[command.index("--sub-langs") + 1] for command in calls] == ["yue.*"]
 
 
 def test_resolve_command_falls_back_to_installed_python_module(monkeypatch):
@@ -244,3 +247,88 @@ def test_download_subtitles_can_opt_into_auto_captions(tmp_path, monkeypatch):
     )
 
     assert "--write-auto-subs" in calls[0]
+
+
+def test_is_collection_source_detects_channels_handles_and_playlists():
+    assert is_collection_source("https://www.youtube.com/@RTHK")
+    assert is_collection_source("https://www.youtube.com/channel/UCabc123")
+    assert is_collection_source("https://www.youtube.com/playlist?list=PLabc123")
+    assert not is_collection_source("https://www.youtube.com/watch?v=zZYLGE4rBQ8")
+    assert not is_collection_source("https://youtu.be/zZYLGE4rBQ8")
+
+
+def test_expand_sources_keeps_video_urls_and_expands_channel_urls(monkeypatch):
+    captured_commands = []
+
+    def fake_run(command, check, capture_output, text):
+        captured_commands.append(command)
+
+        class Completed:
+            stdout = (
+                "https://www.youtube.com/watch?v=first1234567\n"
+                "https://youtu.be/second12345\n"
+            )
+
+        return Completed()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    monkeypatch.setattr("comp1945_youtube_dataset.downloader.resolve_command", lambda name: [name])
+
+    urls = expand_sources(
+        [
+            "https://www.youtube.com/watch?v=direct12345",
+            "https://www.youtube.com/@HongKongChannel",
+        ],
+        max_videos=2,
+    )
+
+    assert urls == [
+        "https://www.youtube.com/watch?v=direct12345",
+        "https://www.youtube.com/watch?v=first1234567",
+        "https://youtu.be/second12345",
+    ]
+    assert "--flat-playlist" in captured_commands[0]
+    assert "--playlist-end" in captured_commands[0]
+    assert "2" in captured_commands[0]
+
+
+def test_expand_sources_deduplicates_urls_while_preserving_order(monkeypatch):
+    def fake_run(command, check, capture_output, text):
+        class Completed:
+            stdout = (
+                "https://www.youtube.com/watch?v=abc12345678\n"
+                "https://www.youtube.com/watch?v=abc12345678\n"
+            )
+
+        return Completed()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    monkeypatch.setattr("comp1945_youtube_dataset.downloader.resolve_command", lambda name: [name])
+
+    urls = expand_sources(
+        [
+            "https://www.youtube.com/watch?v=abc12345678",
+            "https://www.youtube.com/playlist?list=PLabc123",
+        ]
+    )
+
+    assert urls == ["https://www.youtube.com/watch?v=abc12345678"]
+
+
+def test_write_review_urls_creates_review_file(tmp_path):
+    review_path = tmp_path / "review_urls.txt"
+
+    write_review_urls(
+        review_path,
+        [
+            "https://www.youtube.com/watch?v=abc12345678",
+            "https://youtu.be/def12345678",
+        ],
+    )
+
+    assert review_path.read_text(encoding="utf-8") == (
+        "# Review these candidate videos before downloading.\n"
+        "# Delete irrelevant lines, then rerun without --dry-run using this file.\n"
+        "https://www.youtube.com/watch?v=abc12345678\n"
+        "https://youtu.be/def12345678\n"
+    )

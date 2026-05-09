@@ -16,13 +16,16 @@ Caption quality and legal permission matter more than raw hours.
 
 ## What the script does
 
-Given a text file of YouTube URLs, it can:
+Given a text file of YouTube sources, it can:
 
-1. Download best available audio using `yt-dlp`.
-2. Download YouTuber-uploaded CC captions where available.
-3. Convert audio to 16 kHz mono WAV using ffmpeg.
-4. Parse VTT captions into timestamped text segments.
-5. Write a JSONL manifest for STT training / review.
+1. Accept individual video URLs, playlist URLs, and channel URLs / handles.
+2. Expand channel and playlist sources into candidate video URLs using `yt-dlp`.
+3. Optionally run in `--dry-run` mode to write a review file before downloading.
+4. Download best available audio using `yt-dlp`.
+5. Download YouTuber-uploaded CC captions where available.
+6. Convert audio to 16 kHz mono WAV using ffmpeg.
+7. Parse VTT captions into timestamped text segments.
+8. Write a JSONL manifest for STT training / review.
 
 ## Repository layout
 
@@ -66,15 +69,38 @@ brew install ffmpeg
 
 ## Usage
 
-Create a URL file:
+Create a source file. It can contain individual video URLs, channel URLs / handles, and playlist URLs:
 
 ```text
 # sample_urls.txt
 https://www.youtube.com/watch?v=VIDEO_ID
 https://youtu.be/ANOTHER_ID
+https://www.youtube.com/@CHANNEL_HANDLE
+https://www.youtube.com/playlist?list=PLAYLIST_ID
 ```
 
-Run the downloader:
+Recommended channel workflow: first run a dry run to collect candidate videos without downloading audio:
+
+```bash
+python scripts/download_cantonese_youtube.py sample_urls.txt \
+  --output-dir data \
+  --max-videos 20 \
+  --dry-run
+```
+
+This writes:
+
+```text
+data/candidate_urls.txt
+```
+
+Review that file, delete irrelevant videos, then download from the reviewed file:
+
+```bash
+python scripts/download_cantonese_youtube.py data/candidate_urls.txt --output-dir data
+```
+
+For a small manually curated URL file, you can still run the downloader directly:
 
 ```bash
 python scripts/download_cantonese_youtube.py sample_urls.txt --output-dir data

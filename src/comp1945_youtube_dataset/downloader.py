@@ -24,7 +24,7 @@ class CaptionSegment:
 
 
 def load_urls(path: Path | str) -> List[str]:
-    """Load YouTube URLs from a file, ignoring blank lines and comments."""
+    """Load YouTube sources from a file, ignoring blank lines and comments."""
     url_path = Path(path)
     urls: List[str] = []
     for raw_line in url_path.read_text(encoding="utf-8").splitlines():
@@ -33,6 +33,67 @@ def load_urls(path: Path | str) -> List[str]:
             continue
         urls.append(line)
     return urls
+
+
+def is_collection_source(source: str) -> bool:
+    """Return True for YouTube channel, handle, playlist, or videos tab URLs."""
+    source = source.strip()
+    if "youtube.com/playlist" in source or "list=" in source:
+        return True
+    collection_markers = (
+        "youtube.com/@",
+        "youtube.com/channel/",
+        "youtube.com/c/",
+        "youtube.com/user/",
+    )
+    if any(marker in source for marker in collection_markers):
+        return "watch?v=" not in source
+    return False
+
+
+def expand_collection_source(source: str, max_videos: Optional[int] = None) -> List[str]:
+    """Expand a YouTube channel or playlist URL into video URLs using yt-dlp."""
+    command = [
+        *resolve_command("yt-dlp"),
+        "--flat-playlist",
+        "--print",
+        "webpage_url",
+    ]
+    if max_videos is not None:
+        command.extend(["--playlist-end", str(max_videos)])
+    command.append(source)
+    completed = subprocess.run(command, check=True, capture_output=True, text=True)
+    return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
+
+
+def expand_sources(sources: Iterable[str], max_videos: Optional[int] = None) -> List[str]:
+    """Expand video/channel/playlist sources into a de-duplicated video URL list."""
+    expanded_urls: List[str] = []
+    seen = set()
+    for source in sources:
+        candidates = (
+            expand_collection_source(source, max_videos=max_videos)
+            if is_collection_source(source)
+            else [source]
+        )
+        for candidate in candidates:
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            expanded_urls.append(candidate)
+    return expanded_urls
+
+
+def write_review_urls(path: Path | str, urls: Sequence[str]) -> None:
+    """Write candidate URLs for manual review before downloading audio."""
+    review_path = Path(path)
+    review_path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Review these candidate videos before downloading.",
+        "# Delete irrelevant lines, then rerun without --dry-run using this file.",
+        *urls,
+    ]
+    review_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def parse_timestamp(value: str) -> float:
@@ -365,8 +426,25 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Download Cantonese YouTube audio + captions for STT dataset preparation."
     )
-    parser.add_argument("url_file", type=Path, help="Text file containing one YouTube URL per line.")
+    parser.add_argument("source_file", type=Path, help="Text file containing YouTube video, channel, or playlist URLs.")
     parser.add_argument("--output-dir", type=Path, default=Path("data"), help="Dataset output directory.")
+    parser.add_argument(
+        "--max-videos",
+        type=int,
+        default=None,
+        help="Maximum videos to collect from each channel or playlist source.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Expand sources and write candidate URLs for review without downloading audio or captions.",
+    )
+    parser.add_argument(
+        "--review-output",
+        type=Path,
+        default=None,
+        help="Path for --dry-run candidate URL file. Defaults to <output-dir>/candidate_urls.txt.",
+    )
     parser.add_argument(
         "--subtitle-langs",
         default=",".join(DEFAULT_SUBTITLE_LANGS),
@@ -388,9 +466,20 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    urls = load_urls(args.url_file)
+    sources = load_urls(args.source_file)
+    if not sources:
+        parser.error(f"No sources found in {args.source_file}")
+
+    urls = expand_sources(sources, max_videos=args.max_videos)
     if not urls:
-        parser.error(f"No URLs found in {args.url_file}")
+        parser.error(f"No video URLs found from sources in {args.source_file}")
+
+    if args.dry_run:
+        review_output = args.review_output or args.output_dir / "candidate_urls.txt"
+        write_review_urls(review_output, urls)
+        print(f"Wrote {len(urls)} candidate video URLs to {review_output}")
+        print("Review the file, delete irrelevant videos, then rerun without --dry-run.")
+        return 0
 
     langs = [lang.strip() for lang in args.subtitle_langs.split(",") if lang.strip()]
     total = download_many(
