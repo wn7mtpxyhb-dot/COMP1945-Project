@@ -1,10 +1,19 @@
-# Example URL list for the Cantonese YouTube dataset downloader.
-# Put one YouTube video URL per line. Blank lines and comments are ignored.
+# Example source list for the Cantonese YouTube dataset downloader.
+# Put one YouTube video, channel, or playlist URL per line.
+# Blank lines and comments are ignored.
 # Use only videos you own, have permission to use, or are suitably licensed.
+# For channels/playlists, start with --dry-run and --max-videos so you can review candidates first.
 
+# Individual videos:
 # https://www.youtube.com/watch?v=VIDEO_ID
 # https://youtu.be/ANOTHER_ID
 
+# Channels / handles:
+# https://www.youtube.com/@CHANNEL_HANDLE
+# https://www.youtube.com/channel/CHANNEL_ID
+
+# Playlists:
+# https://www.youtube.com/playlist?list=PLAYLIST_ID
 
 https://www.youtube.com/watch?v=zZYLGE4rBQ8
 https://www.youtube.com/watch?v=EQfH1CM93p0
